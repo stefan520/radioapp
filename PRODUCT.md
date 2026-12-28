@@ -13,7 +13,8 @@ Aakirkeby weather, a clock, and a private photo frame.
 
 Weather refreshes every ten minutes while visible, on reconnection, and when
 returning to the app after a minute. The latest successful forecast remains
-visible on temporary failures, with its timestamp and retry state.
+visible on temporary failures, with its timestamp and retry state. Failed
+requests retry after 5, 15, and then every 60 seconds.
 
 ## Operating Context
 

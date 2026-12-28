@@ -72,9 +72,11 @@
   </main>
   <audio id="audio" preload="none"></audio>
   <section id="photoScreensaver" class="photo-screensaver" role="dialog" aria-modal="true" aria-label="Billeddiasshow" hidden>
-    <img id="screensaverImage" alt="" referrerpolicy="no-referrer" />
+    <img id="screensaverBackdrop" class="screensaver-backdrop" alt="" aria-hidden="true" referrerpolicy="no-referrer" />
+    <img id="screensaverImage" class="screensaver-image" alt="" referrerpolicy="no-referrer" />
     <button id="closeScreensaver" class="screensaver-close" type="button" aria-label="Luk diasshow">×</button>
     <div class="screensaver-footer"><span id="screensaverCount"></span><span>Swipe for at skifte · tryk for at lukke</span></div>
+    <div class="screensaver-info"><time id="screensaverClock" class="screensaver-clock">--:--</time><span id="screensaverDate" class="screensaver-date"></span><span id="screensaverWeather" class="screensaver-weather" hidden></span></div>
   </section>
   <script type="module" src="/src/app.js"></script>
 </body>

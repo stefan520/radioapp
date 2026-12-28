@@ -221,9 +221,17 @@ const weatherDescriptions = { 0: "Sol", 1: "Mest sol", 2: "Let skyet", 3: "Skyet
 const weatherHour = new Intl.DateTimeFormat("da-DK", { hour: "2-digit", timeZone: "Europe/Copenhagen" });
 const weatherDate = new Intl.DateTimeFormat("da-DK", { weekday: "short", day: "numeric", month: "short", timeZone: "Europe/Copenhagen" });
 function weatherNumber(value) { return Number.isFinite(value) ? Math.round(value) : "–"; }
-function weatherIcon(code, isDay = 1) {
-  const night = isDay === 0 && (code === 0 || code === 1);
-  return `<span class="weather-icon" role="img" aria-label="${night ? "Klar nat" : weatherDescriptions[code] || "Vejrudsigt"}">${night ? "🌙" : weatherCodes[code] || "🌡️"}</span>`;
+function weatherSymbol(code, isDay = 1) {
+  if (isDay === 0 && (code === 0 || code === 1)) return { icon: "🌙", text: "Klar nat" };
+  return { icon: weatherCodes[code] || "🌡️", text: weatherDescriptions[code] || "Vejrudsigt" };
+}
+function weatherIcon(code, isDay) {
+  const { icon, text } = weatherSymbol(code, isDay);
+  return `<span class="weather-icon" role="img" aria-label="${text}">${icon}</span>`;
+}
+// The slideshow has no "updated" time, so it hides weather that is too old to trust.
+function updateSlideshowWeather() {
+  $("#screensaverWeather").hidden = !$("#showWeather").checked || Date.now() - lastWeatherUpdate > 2 * 60 * 60 * 1000;
 }
 function updateWeatherScroll() {
   const hours = $("#weatherHours");
@@ -231,10 +239,12 @@ function updateWeatherScroll() {
   $("#weatherPrevious").disabled = hours.scrollLeft < 2;
   $("#weatherNext").disabled = hours.scrollLeft + hours.clientWidth >= hours.scrollWidth - 2;
 }
-let weatherLoading = false, lastWeatherUpdate = 0;
+const WEATHER_RETRY_DELAYS = [5000, 15000, 60000];
+let weatherLoading = false, lastWeatherUpdate = 0, weatherRetryTimer = 0, weatherFailures = 0;
 async function loadWeather() {
   if (weatherLoading) return;
   weatherLoading = true;
+  clearTimeout(weatherRetryTimer);
   $("#weather").setAttribute("aria-busy", "true");
   $("#retryWeather").hidden = true;
   try {
@@ -258,12 +268,18 @@ async function loadWeather() {
     $("#weatherHours").addEventListener("scroll", updateWeatherScroll, { passive: true });
     updateWeatherScroll();
     lastWeatherUpdate = Date.now();
+    weatherFailures = 0;
+    const symbol = weatherSymbol(data.current.weather_code, data.current.is_day);
+    $("#screensaverWeather").innerHTML = `<span class="screensaver-weather-icon" aria-hidden="true">${symbol.icon}</span><strong>${weatherNumber(data.current.temperature_2m)}°</strong><span class="screensaver-weather-text">${symbol.text}</span>`;
+    updateSlideshowWeather();
     const updated = new Intl.DateTimeFormat("da-DK", { hour: "2-digit", minute: "2-digit" }).format(new Date(lastWeatherUpdate));
     $("#weatherUpdated").textContent = `Vind ${weatherNumber(data.current.wind_speed_10m)} km/t · opdateret ${updated}`;
   } catch {
     if (!lastWeatherUpdate) $("#weather").innerHTML = '<p class="loading-text">Vejret lader vente på sig.<br>Prøv igen om et øjeblik.</p>';
     $("#weatherUpdated").textContent = lastWeatherUpdate ? `Kunne ikke opdatere · senest ${new Intl.DateTimeFormat("da-DK", { hour: "2-digit", minute: "2-digit" }).format(new Date(lastWeatherUpdate))}` : "Kunne ikke hente vejret";
     $("#retryWeather").hidden = false;
+    const delay = WEATHER_RETRY_DELAYS[Math.min(weatherFailures++, WEATHER_RETRY_DELAYS.length - 1)];
+    weatherRetryTimer = setTimeout(() => { if (!document.hidden) loadWeather(); }, delay);
   } finally { weatherLoading = false; $("#weather").setAttribute("aria-busy", "false"); }
 }
 $("#retryWeather").addEventListener("click", loadWeather);
@@ -384,7 +400,7 @@ if (["12000", "30000", "60000", "0"].includes(savedInterval)) $("#photoInterval"
 $("#photoInterval").addEventListener("change", () => savePreference("photo-interval", $("#photoInterval").value));
 $("#showWeather").checked = readPreference("show-weather", "true") !== "false";
 $("#weatherPanel").hidden = !$("#showWeather").checked;
-$("#showWeather").addEventListener("change", () => { $("#weatherPanel").hidden = !$("#showWeather").checked; savePreference("show-weather", $("#showWeather").checked); });
+$("#showWeather").addEventListener("change", () => { $("#weatherPanel").hidden = !$("#showWeather").checked; savePreference("show-weather", $("#showWeather").checked); updateSlideshowWeather(); });
 photoExperience = initPhotoExperience({ getPhotos: activePhotos, getIndex: () => photoIndex, onNext: nextPhoto, onEmpty: openAlbums });
 function updateNavigation() {
   const target = "#radio";
@@ -416,9 +432,13 @@ renderStations();
 selectStation(Math.max(0, stations.findIndex((station) => station.id === savedStation)));
 function updateChromeTime() {
   const now = new Date();
-  $("#clock").textContent = new Intl.DateTimeFormat("da-DK", { hour: "2-digit", minute: "2-digit" }).format(now);
-  $("#clock").dateTime = now.toISOString();
-  $("#dateLabel").textContent = new Intl.DateTimeFormat("da-DK", { weekday: "long", day: "numeric", month: "long" }).format(now);
+  for (const clock of [$("#clock"), $("#screensaverClock")]) {
+    clock.textContent = new Intl.DateTimeFormat("da-DK", { hour: "2-digit", minute: "2-digit" }).format(now);
+    clock.dateTime = now.toISOString();
+  }
+  $("#dateLabel").textContent = $("#screensaverDate").textContent = new Intl.DateTimeFormat("da-DK", { weekday: "long", day: "numeric", month: "long" }).format(now);
+  updateSlideshowWeather();
 }
 updateChromeTime();
 setInterval(() => { updateChromeTime(); updateSeason(); }, 30000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) updateChromeTime(); });

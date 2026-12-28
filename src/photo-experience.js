@@ -1,11 +1,12 @@
 export function initPhotoExperience({ getPhotos, getIndex, onNext, onEmpty }) {
   const screen = document.querySelector("#photoScreensaver");
   const image = document.querySelector("#screensaverImage");
+  const backdrop = document.querySelector("#screensaverBackdrop");
   const launcher = document.querySelector("#showSlideshow");
   const keepAwake = document.querySelector("#keepAwake");
   const wakeStatus = document.querySelector("#wakeStatus");
   const backgrounds = [document.querySelector("main"), document.querySelector(".appbar")];
-  let active = false, idleTimer, slideTimer, previousFocus, ownedFullscreen = false, wasFullscreen = false;
+  let active = false, idleTimer, slideTimer, controlsTimer, previousFocus, ownedFullscreen = false, wasFullscreen = false;
   let wakeLock = null, wakeRequest = null, dismissedPointer = false;
   let gesture = null;
   let failedUntil = 0;
@@ -42,9 +43,20 @@ export function initPhotoExperience({ getPhotos, getIndex, onNext, onEmpty }) {
     const photos = getPhotos();
     if (!photos.length) { close(); return; }
     const url = photos[getIndex()] || photos[0];
-    if (image.getAttribute("src") !== url) image.src = url;
+    if (image.getAttribute("src") !== url) { image.src = url; backdrop.src = url; }
     image.alt = `Billede ${getIndex() + 1} af ${photos.length}`;
     document.querySelector("#screensaverCount").textContent = `${getIndex() + 1} / ${photos.length}`;
+  }
+  // Cropping up to 12% is hardly visible. Other shapes must show the whole photo.
+  function updateFit() {
+    if (!image.naturalWidth) return;
+    const photo = image.naturalWidth / image.naturalHeight, view = innerWidth / innerHeight;
+    screen.classList.toggle("screensaver-fill", Math.min(photo / view, view / photo) >= .88);
+  }
+  function showControls() {
+    clearTimeout(controlsTimer);
+    screen.classList.remove("screensaver-quiet");
+    controlsTimer = setTimeout(() => screen.classList.add("screensaver-quiet"), 5000);
   }
   function startSlides() {
     clearInterval(slideTimer);
@@ -72,6 +84,7 @@ export function initPhotoExperience({ getPhotos, getIndex, onNext, onEmpty }) {
     document.body.classList.add("screensaver-active");
     backgrounds.forEach((element) => { element.inert = true; });
     refresh();
+    showControls();
     document.querySelector("#closeScreensaver").focus({ preventScroll: true });
     startSlides();
     requestWakeLock();
@@ -90,6 +103,7 @@ export function initPhotoExperience({ getPhotos, getIndex, onNext, onEmpty }) {
     pointers.clear();
     launcher.setAttribute("aria-expanded", "false");
     clearInterval(slideTimer);
+    clearTimeout(controlsTimer);
     screen.hidden = true;
     document.body.classList.remove("screensaver-active");
     backgrounds.forEach((element) => { element.inert = false; });
@@ -98,7 +112,9 @@ export function initPhotoExperience({ getPhotos, getIndex, onNext, onEmpty }) {
     previousFocus?.focus?.({ preventScroll: true });
     schedule();
   }
-  image.addEventListener("error", () => { failedUntil = Date.now() + 60000; close(); image.removeAttribute("src"); document.querySelector("#photoStatus").textContent = "Billedet kunne ikke hentes. Prøv at opdatere albummerne."; });
+  image.addEventListener("error", () => { failedUntil = Date.now() + 60000; close(); image.removeAttribute("src"); backdrop.removeAttribute("src"); document.querySelector("#photoStatus").textContent = "Billedet kunne ikke hentes. Prøv at opdatere albummerne."; });
+  image.addEventListener("load", updateFit);
+  window.addEventListener("resize", updateFit);
   image.draggable = false;
   launcher.addEventListener("click", () => open(true));
   document.querySelector("#closeScreensaver").addEventListener("click", close);
@@ -141,7 +157,7 @@ export function initPhotoExperience({ getPhotos, getIndex, onNext, onEmpty }) {
   }, { passive: true });
   document.addEventListener("keydown", (event) => {
     if (!active) { schedule(); return; }
-    if (event.key === "Tab") { event.preventDefault(); document.querySelector("#closeScreensaver").focus(); }
+    if (event.key === "Tab") { event.preventDefault(); showControls(); document.querySelector("#closeScreensaver").focus(); }
     else if (event.key === "ArrowRight" || event.key === "ArrowLeft") { event.preventDefault(); onNext(event.key === "ArrowRight" ? 1 : -1); startSlides(); }
     else { event.preventDefault(); close(); }
   }, true);
