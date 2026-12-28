@@ -1,5 +1,5 @@
 // The tablet can keep one page open for weeks. Load new releases without interrupting the radio.
-export function initAppUpdates({ canReload, beforeReload }) {
+export function initAppUpdates({ canReload }) {
   if (!("serviceWorker" in navigator)) return;
   const appPath = new URL("./app.js", import.meta.url).pathname;
   let registration = null, updateReady = false, hadController = Boolean(navigator.serviceWorker.controller);
@@ -7,7 +7,6 @@ export function initAppUpdates({ canReload, beforeReload }) {
   function reloadWhenIdle() {
     if (!updateReady || !canReload()) return;
     updateReady = false;
-    beforeReload();
     location.reload();
   }
   function checkForUpdate() {

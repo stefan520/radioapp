@@ -22,6 +22,10 @@ radio, weather, and photos. Mobile and desktop layouts must also work.
 
 ## Capabilities and Constraints
 
+The app remembers the last station and audible volume. If a stream drops, it
+reconnects until the listener pauses. Seasonal stations appear only in their
+months; Retro-Radio JUL shows in November and December.
+
 Vanilla JavaScript and CSS, with a Bun server and Docker packaging. Photos stay
 in browser IndexedDB. Streams, weather, metadata, and artwork need network
 access; the installed shell supports offline loading. Users can save up to

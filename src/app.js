@@ -3,9 +3,9 @@ import { getFreeCoverArt } from "./cover-art.js";
 import { initPhotoAlbums } from "./photo-albums.js";
 import { initPhotoExperience } from "./photo-experience.js";
 
-const stations = [
+const allStations = [
   { id:"retro", name:"Retro-Radio", short:"RETRO", subtitle:"Danmarks Retro-Radio", stream:"https://streammp3.retro-radio.dk/retro-mp3", meta:"retro" },
-  { id:"retrojul", name:"Retro-Radio JUL", short:"JUL", subtitle:"Julemusik i november og december", stream:"https://tx-1.retro-radio.dk/TX-1", meta:"retrojul" },
+  { id:"retrojul", name:"Retro-Radio JUL", short:"JUL", subtitle:"Julemusik i november og december", stream:"https://tx-1.retro-radio.dk/TX-1", meta:"retrojul", months:[11, 12] },
   { id:"p1", name:"DR P1", short:"P1", subtitle:"Nyheder, debat og aktualitet", stream:"https://live-icy.dr.dk/A/A03H.mp3" },
   { id:"p2", name:"DR P2", short:"P2", subtitle:"Klassisk musik og kultur", stream:"https://live-icy.dr.dk/A/A04H.mp3" },
   { id:"p3", name:"DR P3", short:"P3", subtitle:"Pop, hits og nye lyde", stream:"https://live-icy.dr.dk/A/A05H.mp3" },
@@ -18,9 +18,14 @@ const stations = [
   { id:"norea", name:"Norea Radio", short:"NOREA", subtitle:"Norea Webradio", stream:"https://netradio.norea.dk/stream" }
 ];
 
+function stationsInSeason() {
+  const month = new Date().getMonth() + 1;
+  return allStations.filter((station) => !station.months || station.months.includes(month));
+}
+
 const $ = (selector) => document.querySelector(selector);
 const audio = $("#audio"), rail = $("#stationRail"), playBtn = $("#playBtn");
-let current = 0, playback = "ready", playRequest = 0, metadataRequest = 0;
+let stations = stationsInSeason(), current = 0, playback = "ready", playRequest = 0, metadataRequest = 0;
 let lastVolume = .72, deferredInstall = null, photoUrls = [], photoIndex = 0;
 let albumPhotoUrls = [], photoSource = "local";
 let photoExperience = null;
@@ -32,17 +37,37 @@ function savePreference(key, value) {
   try { localStorage.setItem(`stueradio:${key}`, String(value)); } catch {}
 }
 
-stations.forEach((station, index) => {
-  const button = document.createElement("button");
-  button.className = "station-btn";
-  button.type = "button";
-  button.setAttribute("aria-label", station.name);
-  button.setAttribute("aria-pressed", "false");
-  button.title = station.name;
-  button.innerHTML = `<span class="station-logo" data-brand="${station.short}" aria-hidden="true">${station.short}</span>`;
-  button.addEventListener("click", () => selectStation(index, true));
-  rail.appendChild(button);
-});
+function renderStations() {
+  rail.replaceChildren(...stations.map((station, index) => {
+    const button = document.createElement("button");
+    button.className = "station-btn";
+    button.type = "button";
+    button.setAttribute("aria-label", station.name);
+    button.title = station.name;
+    button.innerHTML = `<span class="station-logo" data-brand="${station.short}" aria-hidden="true">${station.short}</span>`;
+    button.addEventListener("click", () => selectStation(index, true));
+    return button;
+  }));
+}
+function markStation() {
+  [...rail.children].forEach((button, i) => {
+    button.classList.toggle("active", i === current);
+    button.setAttribute("aria-pressed", String(i === current));
+  });
+  $("#stationNumber").textContent = `KANAL ${String(current + 1).padStart(2, "0")}`;
+  $("#needle").style.left = `${2 + (current / (stations.length - 1)) * 96}%`;
+}
+// The page can stay open across a season change. Never remove a station that is playing.
+function updateSeason() {
+  const next = stationsInSeason(), selected = stations[current];
+  if (next.length === stations.length && next.every((station, i) => station === stations[i])) return;
+  const index = next.indexOf(selected);
+  if (index < 0 && wantsPlay) return;
+  stations = next;
+  renderStations();
+  if (index < 0) selectStation(0);
+  else { current = index; markStation(); }
+}
 
 function setPlayback(state, message) {
   playback = state;
@@ -89,17 +114,13 @@ async function loadNowPlaying() {
   } catch {}
 }
 function selectStation(index, autoplay = false) {
-  ++playRequest;
+  stopStream();
   current = (index + stations.length) % stations.length;
   const station = stations[current];
-  [...rail.children].forEach((button, i) => {
-    button.classList.toggle("active", i === current);
-    button.setAttribute("aria-pressed", String(i === current));
-  });
+  savePreference("station", station.id);
+  markStation();
   $("#stationTitle").textContent = station.name;
   $("#stationSubtitle").textContent = station.subtitle;
-  $("#stationNumber").textContent = `KANAL ${String(current + 1).padStart(2, "0")}`;
-  $("#needle").style.left = `${2 + (current / (stations.length - 1)) * 96}%`;
   audio.src = station.stream;
   audio.load();
   stationFallbackData();
@@ -107,28 +128,72 @@ function selectStation(index, autoplay = false) {
   setPlayback("ready");
   if (autoplay) play();
 }
-async function play() {
+
+// wantsPlay is the listener's choice; the stream itself may drop and come back.
+const RETRY_DELAYS = [1000, 3000, 5000, 10000, 20000, 30000], STALL_LIMIT = 20000;
+let wantsPlay = false, retryTimer = 0, retryCount = 0, lastPosition = 0, lastProgress = 0;
+function stopStream() {
+  wantsPlay = false;
+  ++playRequest;
+  clearTimeout(retryTimer);
+  retryTimer = retryCount = 0;
+}
+async function startStream(fresh) {
   const request = ++playRequest;
-  setPlayback("connecting");
+  clearTimeout(retryTimer);
+  retryTimer = 0;
+  if (fresh) { audio.src = stations[current].stream; audio.load(); }
+  lastPosition = audio.currentTime;
+  lastProgress = Date.now();
   try {
     await audio.play();
     if (request === playRequest) setPlayback("playing");
   } catch (error) {
     if (request !== playRequest || error.name === "AbortError") return;
-    setPlayback("error");
+    // Browsers can require a tap before sound; retrying cannot fix that.
+    if (error.name === "NotAllowedError") { stopStream(); setPlayback("error", "Tryk på afspil for at høre radio"); }
+    else reconnect();
   }
 }
-function pause() { ++playRequest; audio.pause(); setPlayback("paused"); }
-playBtn.addEventListener("click", () => playback === "playing" || playback === "connecting" ? pause() : play());
-$("#prevBtn").addEventListener("click", () => selectStation(current - 1, playback === "playing" || playback === "connecting"));
-$("#nextBtn").addEventListener("click", () => selectStation(current + 1, playback === "playing" || playback === "connecting"));
-audio.addEventListener("playing", () => setPlayback("playing"));
-audio.addEventListener("pause", () => { if (playback === "playing") setPlayback("paused"); });
-audio.addEventListener("waiting", () => { if (!audio.paused) setPlayback("connecting"); });
-audio.addEventListener("error", () => setPlayback("error"));
-audio.addEventListener("ended", () => setPlayback("paused"));
+function reconnect() {
+  if (!wantsPlay || retryTimer) return;
+  ++playRequest;
+  const delay = RETRY_DELAYS[Math.min(retryCount++, RETRY_DELAYS.length - 1)];
+  setPlayback("connecting", retryCount > 3 ? "Ingen forbindelse · prøver igen" : "Forbinder igen…");
+  retryTimer = setTimeout(() => startStream(true), delay);
+}
+function retryNow() { if (wantsPlay && retryTimer) startStream(true); }
+function play() {
+  stopStream();
+  wantsPlay = true;
+  setPlayback("connecting");
+  startStream(Boolean(audio.error) || audio.ended);
+}
+function pause() { stopStream(); audio.pause(); setPlayback("paused"); }
+playBtn.addEventListener("click", () => wantsPlay ? pause() : play());
+$("#prevBtn").addEventListener("click", () => selectStation(current - 1, wantsPlay));
+$("#nextBtn").addEventListener("click", () => selectStation(current + 1, wantsPlay));
+audio.addEventListener("playing", () => { if (audio.paused) return; wantsPlay = true; setPlayback("playing"); });
+audio.addEventListener("pause", () => {
+  // A dropped stream also pauses. Only a pause from the device should stop the radio.
+  if (!wantsPlay || !audio.paused || audio.ended || audio.error || retryTimer) return;
+  stopStream();
+  setPlayback("paused");
+});
+audio.addEventListener("waiting", () => { if (wantsPlay && !retryTimer) setPlayback("connecting"); });
+audio.addEventListener("error", reconnect);
+audio.addEventListener("ended", reconnect);
+window.addEventListener("online", retryNow);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) retryNow(); });
+setInterval(() => {
+  if (!wantsPlay || retryTimer) return;
+  if (audio.currentTime !== lastPosition) { lastPosition = audio.currentTime; lastProgress = Date.now(); retryCount = 0; }
+  else if (Date.now() - lastProgress >= STALL_LIMIT) reconnect();
+}, 5000);
 function updateVolume() {
   const volume = audio.volume;
+  // Do not remember mute, or the radio would start silent next time.
+  if (volume > 0) savePreference("volume", volume);
   $("#volume").value = volume;
   $("#volumeValue").textContent = `${Math.round(volume * 100)}%`;
   $("#muteBtn").textContent = volume === 0 ? "🔇" : volume < .45 ? "🔉" : "🔊";
@@ -145,18 +210,20 @@ $("#muteBtn").addEventListener("click", () => {
   else audio.volume = lastVolume || .72;
   updateVolume();
 });
-audio.volume = .72;
+const savedVolume = Number(readPreference("volume", ".72"));
+audio.volume = savedVolume > 0 && savedVolume <= 1 ? savedVolume : .72;
+lastVolume = audio.volume;
 updateVolume();
 setInterval(loadNowPlaying, 30000);
 
-const weatherCodes = { 0: "☀️", 1: "🌤️", 2: "⛅", 3: "☁️", 45: "🌫️", 48: "🌫️", 51: "🌦️", 53: "🌦️", 55: "🌧️", 61: "🌧️", 63: "🌧️", 65: "🌧️", 71: "🌨️", 73: "🌨️", 75: "❄️", 80: "🌦️", 81: "🌧️", 82: "⛈️", 95: "⛈️" };
-const weatherDescriptions = { 0: "Sol", 1: "Mest sol", 2: "Let skyet", 3: "Skyet", 45: "Tåge", 48: "Rimtåge", 51: "Støvregn", 53: "Støvregn", 55: "Støvregn", 61: "Regn", 63: "Regn", 65: "Kraftig regn", 71: "Sne", 73: "Sne", 75: "Kraftig sne", 80: "Regnbyger", 81: "Regnbyger", 82: "Kraftige byger", 95: "Torden" };
+const weatherCodes = { 0: "☀️", 1: "🌤️", 2: "⛅", 3: "☁️", 45: "🌫️", 48: "🌫️", 51: "🌦️", 53: "🌦️", 55: "🌧️", 56: "🧊", 57: "🧊", 61: "🌧️", 63: "🌧️", 65: "🌧️", 66: "🧊", 67: "🧊", 71: "🌨️", 73: "🌨️", 75: "❄️", 77: "🌨️", 80: "🌦️", 81: "🌧️", 82: "⛈️", 85: "🌨️", 86: "❄️", 95: "⛈️", 96: "⛈️", 99: "⛈️" };
+const weatherDescriptions = { 0: "Sol", 1: "Mest sol", 2: "Let skyet", 3: "Skyet", 45: "Tåge", 48: "Rimtåge", 51: "Støvregn", 53: "Støvregn", 55: "Støvregn", 56: "Isslag", 57: "Isslag", 61: "Regn", 63: "Regn", 65: "Kraftig regn", 66: "Isslag", 67: "Isslag", 71: "Sne", 73: "Sne", 75: "Kraftig sne", 77: "Kornsne", 80: "Regnbyger", 81: "Regnbyger", 82: "Kraftige byger", 85: "Snebyger", 86: "Kraftige snebyger", 95: "Torden", 96: "Torden med hagl", 99: "Torden med hagl" };
 const weatherHour = new Intl.DateTimeFormat("da-DK", { hour: "2-digit", timeZone: "Europe/Copenhagen" });
 const weatherDate = new Intl.DateTimeFormat("da-DK", { weekday: "short", day: "numeric", month: "short", timeZone: "Europe/Copenhagen" });
 function weatherNumber(value) { return Number.isFinite(value) ? Math.round(value) : "–"; }
 function weatherIcon(code, isDay = 1) {
   const night = isDay === 0 && (code === 0 || code === 1);
-  return `<span class="weather-icon" role="img" aria-label="${night ? "Klar nat" : weatherDescriptions[code] || "Vejrudsigt"}">${night ? "🌙" : weatherCodes[code] || "🌤️"}</span>`;
+  return `<span class="weather-icon" role="img" aria-label="${night ? "Klar nat" : weatherDescriptions[code] || "Vejrudsigt"}">${night ? "🌙" : weatherCodes[code] || "🌡️"}</span>`;
 }
 function updateWeatherScroll() {
   const hours = $("#weatherHours");
@@ -343,22 +410,10 @@ $("#installBtn").addEventListener("click", async () => {
   try { await deferredInstall.prompt(); await deferredInstall.userChoice; }
   finally { deferredInstall = null; $("#installBtn").hidden = true; }
 });
-initAppUpdates({
-  canReload: () => playback !== "playing" && playback !== "connecting" && $("#settings").hidden,
-  beforeReload: () => {
-    try { sessionStorage.setItem("stueradio:resume", JSON.stringify({ station: stations[current].id, volume: audio.volume })); } catch {}
-  }
-});
-function takeResumeState() {
-  try {
-    const saved = JSON.parse(sessionStorage.getItem("stueradio:resume"));
-    sessionStorage.removeItem("stueradio:resume");
-    return saved || {};
-  } catch { return {}; }
-}
-const resume = takeResumeState();
-if (Number.isFinite(resume.volume)) { audio.volume = Math.min(1, Math.max(0, resume.volume)); updateVolume(); }
-selectStation(Math.max(0, stations.findIndex((station) => station.id === resume.station)));
+initAppUpdates({ canReload: () => !wantsPlay && $("#settings").hidden });
+const savedStation = readPreference("station", "");
+renderStations();
+selectStation(Math.max(0, stations.findIndex((station) => station.id === savedStation)));
 function updateChromeTime() {
   const now = new Date();
   $("#clock").textContent = new Intl.DateTimeFormat("da-DK", { hour: "2-digit", minute: "2-digit" }).format(now);
@@ -366,4 +421,4 @@ function updateChromeTime() {
   $("#dateLabel").textContent = new Intl.DateTimeFormat("da-DK", { weekday: "long", day: "numeric", month: "long" }).format(now);
 }
 updateChromeTime();
-setInterval(updateChromeTime, 30000);
+setInterval(() => { updateChromeTime(); updateSeason(); }, 30000);
