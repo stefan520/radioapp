@@ -31,7 +31,7 @@ await writeFile("dist/index.html", html
   .replace('href="/manifest.webmanifest"', `href="${manifest}"`));
 const worker = await readFile("public/sw.js", "utf8");
 await writeFile("dist/sw.js", worker
-  .replace(/const CACHE="[^"]+";/, `const CACHE="stueradio-${revision}";`)
+  .replace(/const CACHE="[^"]+";/, `const CACHE="stueradio-app-${revision}";`)
   .replace('"/manifest.webmanifest"', `"${manifest}"`)
   .replaceAll('"/src/', `"${assets}/`));
 

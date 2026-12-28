@@ -1,3 +1,4 @@
+import { initAppUpdates } from "./app-updates.js";
 import { getFreeCoverArt } from "./cover-art.js";
 import { initPhotoAlbums } from "./photo-albums.js";
 import { initPhotoExperience } from "./photo-experience.js";
@@ -342,8 +343,22 @@ $("#installBtn").addEventListener("click", async () => {
   try { await deferredInstall.prompt(); await deferredInstall.userChoice; }
   finally { deferredInstall = null; $("#installBtn").hidden = true; }
 });
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).catch(() => {});
-selectStation(0);
+initAppUpdates({
+  canReload: () => playback !== "playing" && playback !== "connecting" && $("#settings").hidden,
+  beforeReload: () => {
+    try { sessionStorage.setItem("stueradio:resume", JSON.stringify({ station: stations[current].id, volume: audio.volume })); } catch {}
+  }
+});
+function takeResumeState() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem("stueradio:resume"));
+    sessionStorage.removeItem("stueradio:resume");
+    return saved || {};
+  } catch { return {}; }
+}
+const resume = takeResumeState();
+if (Number.isFinite(resume.volume)) { audio.volume = Math.min(1, Math.max(0, resume.volume)); updateVolume(); }
+selectStation(Math.max(0, stations.findIndex((station) => station.id === resume.station)));
 function updateChromeTime() {
   const now = new Date();
   $("#clock").textContent = new Intl.DateTimeFormat("da-DK", { hour: "2-digit", minute: "2-digit" }).format(now);
