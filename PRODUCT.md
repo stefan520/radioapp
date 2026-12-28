@@ -25,7 +25,9 @@ radio, weather, and photos. Mobile and desktop layouts must also work.
 
 The app remembers the last station and audible volume. If a stream drops, it
 reconnects until the listener pauses. Seasonal stations appear only in their
-months; Retro-Radio JUL shows in November and December.
+months; Retro-Radio JUL shows in November and December. A sleep timer turns the
+radio off after 30 or 60 minutes, fading during the last minute. The lock screen
+and headsets can play, pause, and change station.
 
 Vanilla JavaScript and CSS, with a Bun server and Docker packaging. Photos stay
 in browser IndexedDB. Streams, weather, metadata, and artwork need network

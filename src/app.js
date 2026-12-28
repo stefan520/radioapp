@@ -1,7 +1,9 @@
 import { initAppUpdates } from "./app-updates.js";
 import { getFreeCoverArt } from "./cover-art.js";
+import { initMediaSession } from "./media-session.js";
 import { initPhotoAlbums } from "./photo-albums.js";
 import { initPhotoExperience } from "./photo-experience.js";
+import { initSleepTimer } from "./sleep-timer.js";
 
 const allStations = [
   { id:"retro", name:"Retro-Radio", short:"RETRO", subtitle:"Danmarks Retro-Radio", stream:"https://streammp3.retro-radio.dk/retro-mp3", meta:"retro" },
@@ -26,7 +28,7 @@ function stationsInSeason() {
 const $ = (selector) => document.querySelector(selector);
 const audio = $("#audio"), rail = $("#stationRail"), playBtn = $("#playBtn");
 let stations = stationsInSeason(), current = 0, playback = "ready", playRequest = 0, metadataRequest = 0;
-let lastVolume = .72, deferredInstall = null, photoUrls = [], photoIndex = 0;
+let volume = .72, lastVolume = .72, fade = 1, deferredInstall = null, photoUrls = [], photoIndex = 0;
 let albumPhotoUrls = [], photoSource = "local";
 let photoExperience = null;
 
@@ -69,12 +71,27 @@ function updateSeason() {
   else { current = index; markStation(); }
 }
 
+const mediaSession = initMediaSession({
+  onPlay: () => { if (!wantsPlay) play(); },
+  onPause: () => pause(),
+  onPrevious: () => selectStation(current - 1, true),
+  onNext: () => selectStation(current + 1, true)
+});
+let mediaTrack = "", mediaCover = "";
+function showOnLockScreen(title, artist, cover) {
+  const station = stations[current].name, track = `${station}\n${title}\n${artist}`;
+  // Keep the cover while the same song is looked up again.
+  if (track !== mediaTrack) { mediaTrack = track; mediaCover = ""; }
+  if (cover !== undefined) mediaCover = cover;
+  mediaSession.setTrack({ title, artist: artist ? `${artist} · ${station}` : station, station, cover: mediaCover });
+}
 function setPlayback(state, message) {
   playback = state;
   document.body.dataset.playback = state;
   const active = state === "playing" || state === "connecting";
   playBtn.textContent = active ? "Ⅱ" : "▶";
   playBtn.setAttribute("aria-label", active ? "Pause" : "Afspil");
+  mediaSession.setPlaying(active);
   $("#playbackStatus").textContent = message || ({
     ready: "Klar til at spille", playing: "Du lytter live", connecting: "Forbinder…",
     paused: "En lille pause", error: "Ingen forbindelse · prøv afspil igen"
@@ -88,6 +105,7 @@ function stationFallbackData() {
   $("#trackLabel").textContent = "LIVE RADIO";
   $("#trackTitle").textContent = station.name;
   $("#trackArtist").textContent = "Din kanal, direkte fra studiet.";
+  mediaSession.setTrack({ title: station.name, artist: station.subtitle, station: station.name, cover: "" });
 }
 async function loadNowPlaying() {
   const station = stations[current], request = ++metadataRequest;
@@ -100,6 +118,7 @@ async function loadNowPlaying() {
     $("#trackLabel").textContent = data.live === false ? "SENEST SPILLET" : "SPILLER NU";
     $("#trackTitle").textContent = data.title;
     $("#trackArtist").textContent = data.artist || station.name;
+    showOnLockScreen(data.title, data.artist || "");
     const cover = data.artist ? await getFreeCoverArt({ title: data.title, artist: data.artist, fallback: "" }) : "";
     if (request !== metadataRequest) return;
     const image = $("#cover");
@@ -107,6 +126,7 @@ async function loadNowPlaying() {
       if (request !== metadataRequest) return;
       image.hidden = false;
       $("#stationMark").hidden = true;
+      showOnLockScreen(data.title, data.artist || "", cover);
     };
     image.onerror = () => { image.hidden = true; $("#stationMark").hidden = false; };
     if (cover) image.src = cover;
@@ -117,6 +137,7 @@ function selectStation(index, autoplay = false) {
   stopStream();
   current = (index + stations.length) % stations.length;
   const station = stations[current];
+  pausedAt = 0;
   savePreference("station", station.id);
   markStation();
   $("#stationTitle").textContent = station.name;
@@ -131,7 +152,8 @@ function selectStation(index, autoplay = false) {
 
 // wantsPlay is the listener's choice; the stream itself may drop and come back.
 const RETRY_DELAYS = [1000, 3000, 5000, 10000, 20000, 30000], STALL_LIMIT = 20000;
-let wantsPlay = false, retryTimer = 0, retryCount = 0, lastPosition = 0, lastProgress = 0;
+const STALE_PAUSE = 10000;
+let wantsPlay = false, pausedAt = 0, retryTimer = 0, retryCount = 0, lastPosition = 0, lastProgress = 0;
 function stopStream() {
   wantsPlay = false;
   ++playRequest;
@@ -167,9 +189,12 @@ function play() {
   stopStream();
   wantsPlay = true;
   setPlayback("connecting");
-  startStream(Boolean(audio.error) || audio.ended);
+  // After a longer pause the buffer holds old radio, so connect to the live stream again.
+  const stale = pausedAt > 0 && Date.now() - pausedAt > STALE_PAUSE;
+  pausedAt = 0;
+  startStream(stale || Boolean(audio.error) || audio.ended);
 }
-function pause() { stopStream(); audio.pause(); setPlayback("paused"); }
+function pause(message) { stopStream(); audio.pause(); pausedAt = Date.now(); setPlayback("paused", message); }
 playBtn.addEventListener("click", () => wantsPlay ? pause() : play());
 $("#prevBtn").addEventListener("click", () => selectStation(current - 1, wantsPlay));
 $("#nextBtn").addEventListener("click", () => selectStation(current + 1, wantsPlay));
@@ -178,6 +203,7 @@ audio.addEventListener("pause", () => {
   // A dropped stream also pauses. Only a pause from the device should stop the radio.
   if (!wantsPlay || !audio.paused || audio.ended || audio.error || retryTimer) return;
   stopStream();
+  pausedAt = Date.now();
   setPlayback("paused");
 });
 audio.addEventListener("waiting", () => { if (wantsPlay && !retryTimer) setPlayback("connecting"); });
@@ -190,8 +216,10 @@ setInterval(() => {
   if (audio.currentTime !== lastPosition) { lastPosition = audio.currentTime; lastProgress = Date.now(); retryCount = 0; }
   else if (Date.now() - lastProgress >= STALL_LIMIT) reconnect();
 }, 5000);
-function updateVolume() {
-  const volume = audio.volume;
+function setVolume(value) {
+  volume = value;
+  if (volume > 0) lastVolume = volume;
+  audio.volume = volume * fade;
   // Do not remember mute, or the radio would start silent next time.
   if (volume > 0) savePreference("volume", volume);
   $("#volume").value = volume;
@@ -201,19 +229,17 @@ function updateVolume() {
   $("#muteBtn").setAttribute("aria-pressed", String(volume === 0));
 }
 $("#volume").addEventListener("input", (event) => {
-  audio.volume = Number(event.target.value);
-  if (audio.volume > 0) lastVolume = audio.volume;
-  updateVolume();
+  setVolume(Number(event.target.value));
 });
 $("#muteBtn").addEventListener("click", () => {
-  if (audio.volume > 0) { lastVolume = audio.volume; audio.volume = 0; }
-  else audio.volume = lastVolume || .72;
-  updateVolume();
+  setVolume(volume > 0 ? 0 : lastVolume);
 });
 const savedVolume = Number(readPreference("volume", ".72"));
-audio.volume = savedVolume > 0 && savedVolume <= 1 ? savedVolume : .72;
-lastVolume = audio.volume;
-updateVolume();
+setVolume(savedVolume > 0 && savedVolume <= 1 ? savedVolume : .72);
+const sleepTimer = initSleepTimer({
+  onFade: (factor) => { fade = factor; audio.volume = volume * fade; },
+  onExpire: () => { if (wantsPlay) pause("Slukket af sluk-timeren"); }
+});
 setInterval(loadNowPlaying, 30000);
 
 const weatherCodes = { 0: "☀️", 1: "🌤️", 2: "⛅", 3: "☁️", 45: "🌫️", 48: "🌫️", 51: "🌦️", 53: "🌦️", 55: "🌧️", 56: "🧊", 57: "🧊", 61: "🌧️", 63: "🌧️", 65: "🌧️", 66: "🧊", 67: "🧊", 71: "🌨️", 73: "🌨️", 75: "❄️", 77: "🌨️", 80: "🌦️", 81: "🌧️", 82: "⛈️", 85: "🌨️", 86: "❄️", 95: "⛈️", 96: "⛈️", 99: "⛈️" };
@@ -426,7 +452,7 @@ $("#installBtn").addEventListener("click", async () => {
   try { await deferredInstall.prompt(); await deferredInstall.userChoice; }
   finally { deferredInstall = null; $("#installBtn").hidden = true; }
 });
-initAppUpdates({ canReload: () => !wantsPlay && $("#settings").hidden });
+initAppUpdates({ canReload: () => !wantsPlay && !sleepTimer.isActive() && $("#settings").hidden });
 const savedStation = readPreference("station", "");
 renderStations();
 selectStation(Math.max(0, stations.findIndex((station) => station.id === savedStation)));

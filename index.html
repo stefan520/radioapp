@@ -57,6 +57,7 @@
             <div class="transport"><button id="prevBtn" class="transport-button" type="button" aria-label="Forrige kanal">⏮</button><button id="playBtn" class="play" type="button" aria-label="Afspil">▶</button><button id="nextBtn" class="transport-button" type="button" aria-label="Næste kanal">⏭</button></div>
             <div class="volume-control"><button id="muteBtn" class="sound" type="button" aria-label="Slå lyd fra" aria-pressed="false">🔊</button><label class="volume-wrap" for="volume"><span>Lydstyrke</span><input id="volume" class="volume" type="range" min="0" max="1" value="0.72" step="0.01" /></label><output id="volumeValue" for="volume">72%</output></div>
           </div>
+          <div class="sleep" role="group" aria-label="Sluk-timer"><span class="sleep-label"><span aria-hidden="true">☾</span> Sluk om</span><button class="sleep-button" type="button" data-sleep-minutes="30" aria-pressed="false">30 min</button><button class="sleep-button" type="button" data-sleep-minutes="60" aria-pressed="false">60 min</button><span id="sleepStatus" class="sleep-status" role="status"></span><button id="cancelSleep" class="text-button" type="button" hidden>Slå fra</button></div>
         </section>
         <section class="station-picker" aria-label="Vælg radiokanal"><div id="stationRail" class="station-rail" role="group" aria-label="Radiokanaler"></div></section>
       </div>

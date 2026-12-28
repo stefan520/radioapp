@@ -1,6 +1,6 @@
 const PREFIX="stueradio-app-";
-const CACHE="stueradio-app-v8";
-const SHELL=["/","/manifest.webmanifest","/icon.svg","/icon-192.png","/icon-512.png","/icon-maskable-512.png","/src/styles.css","/src/app.js","/src/app-updates.js","/src/cover-art.js","/src/photo-albums.js","/src/photo-experience.js"];
+const CACHE="stueradio-app-v9";
+const SHELL=["/","/manifest.webmanifest","/icon.svg","/icon-192.png","/icon-512.png","/icon-maskable-512.png","/src/styles.css","/src/app.js","/src/app-updates.js","/src/cover-art.js","/src/media-session.js","/src/photo-albums.js","/src/photo-experience.js","/src/sleep-timer.js"];
 
 self.addEventListener("install",event=>{
   event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(SHELL)));

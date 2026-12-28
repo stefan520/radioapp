@@ -54,9 +54,11 @@ test("the offline shell precaches the page's versioned scripts and styles", asyn
   const experienceModule = paths[0].replace("styles.css", "photo-experience.js");
   expect(worker).toContain(experienceModule);
   expect((await fetch(base + experienceModule)).status).toBe(200);
-  const updatesModule = paths[0].replace("styles.css", "app-updates.js");
-  expect(worker).toContain(updatesModule);
-  expect((await fetch(base + updatesModule)).status).toBe(200);
+  for (const name of ["app-updates.js", "media-session.js", "sleep-timer.js"]) {
+    const path = paths[0].replace("styles.css", name);
+    expect(worker).toContain(path);
+    expect((await fetch(base + path)).status).toBe(200);
+  }
   const app = await (await fetch(base + paths.find((path) => path.endsWith("app.js")))).text();
   expect(app).toContain('from "./cover-art.js"');
   const cover = await fetch(base + paths[0].replace("styles.css", "cover-art.js"));

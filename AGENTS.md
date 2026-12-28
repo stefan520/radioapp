@@ -8,6 +8,8 @@ Stueradio is a tablet-oriented Danish radio PWA using vanilla JavaScript, CSS, a
 - `src/app.js`: station selection, playback, weather, photos, and installation controls.
 - `src/app-updates.js`: reloads long-open pages after a release, only while the radio is paused.
 - `src/cover-art.js`: cover lookup client and local cache.
+- `src/sleep-timer.js`: turns the radio off after 30 or 60 minutes with a fade.
+- `src/media-session.js`: lock screen and headset controls.
 - `src/styles.css`: responsive layout and radio styling.
 - `public/`: service worker, manifest, icon, and robots file.
 - `docker/server.ts`: Bun HTTP server, metadata and cover APIs, and health endpoint.
